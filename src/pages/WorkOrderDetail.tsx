@@ -37,7 +37,6 @@ import {
 } from '@/types/flservicos'
 import { ChecklistItem } from '@/types/checklist'
 import { baixarPorUsoNaOS, devolverPorRemocaoDaOS, movimentar } from '@/lib/estoque'
-import { custoPorMarcacao } from '@/lib/precos'
 import { enderecoCompleto, linkMapa, temEndereco } from '@/lib/local'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -64,6 +63,8 @@ import { migrarOSParaPedido, importarFotosPedidoParaOS } from '@/services/migrac
 import { avisarSincronizacao } from '@/lib/onedriveSync'
 import { gravarGpsNaFoto, pegarPosicao } from '@/lib/gpsFoto'
 import { prepararFoto } from '@/lib/imagem'
+import { AvisoDivergenciaPreco } from '@/components/AvisoDivergenciaPreco'
+import { usePrecoCatalogo } from '@/hooks/usePrecoCatalogo'
 import {
   urlDoLinkCliente,
   mensagemWhatsapp,
@@ -424,15 +425,15 @@ export default function WorkOrderDetail() {
   }
 
   /**
-   * Altera o valor unitário de um material JÁ LANÇADO na OS.
+   * ALTERAR PREÇO DE UMA LINHA JÁ LANÇADA (v0.0.221):
    *
-   * Serve para dois casos que o Felipe vive:
-   *  1. produto sem preço no catálogo — ele digita aqui o valor de venda;
-   *  2. negociação — o produto custa R$ 10, mas fechou por R$ 9.
+   * Antes o app travava num `confirm()` de navegador: gravava a linha da OS
+   * ANTES de perguntar e, se ele recusava, o valor da OS já tinha mudado do
+   * catálogo de qualquer forma — e o "manter" parecia não acontecer.
    *
-   * Depois de gravar na OS, pergunta se o valor também deve ir para o
-   * catálogo. Se ele recusar (negociação), a OS fica com o valor combinado e
-   * a tabela de preço continua intacta.
+   * Agora é NÃO BLOQUEANTE (pedido do Felipe, 29/11/2026): grava só a linha da
+   * OS e o aviso inline junto ao item oferece ATUALIZAR o cadastro do produto
+   * ou MANTER o preço dele — nada muda no cadastro sem clique do usuário.
    */
   const handleAlterarPrecoMaterial = async (mat: OrderMaterial, valor: string) => {
     const limpo = valor.replace(/[^0-9.,]/g, '').replace(',', '.')
@@ -446,16 +447,7 @@ export default function WorkOrderDetail() {
     const anterior = mat.unit_price || 0
     const qtd = mat.quantity || 0
 
-    // responde antes de gravar: a pergunta é sobre a intenção dele
-    const atualizarCatalogo =
-      preco > 0 &&
-      confirm(
-        `Valor alterado de R$ ${anterior.toFixed(2)} para R$ ${preco.toFixed(2)}.\n\n` +
-          'Deseja atualizar também o preço no CADASTRO do produto?\n\n' +
-          'OK = atualiza o catálogo (novo preço de tabela)\n' +
-          'Cancelar = só nesta OS (preço negociado)',
-      )
-
+    // só a LINHA da OS muda agora — o cadastro só é tocado por clique no aviso
     setOrderMaterials((prev) =>
       prev.map((m) => (m.id === mat.id ? { ...m, unit_price: preco } : m)),
     )
@@ -465,44 +457,12 @@ export default function WorkOrderDetail() {
         unit_price: preco,
         total_price: Number((qtd * preco).toFixed(2)),
       })
-
-      if (atualizarCatalogo && mat.material) {
-        /**
-         * Ao gravar o preço no catálogo, o CUSTO acompanha pela marcação.
-         *
-         * Mesma regra da tela de custos: o preço é a âncora. Manter o custo
-         * antigo faria um produto de R$ 5,00 vendido a R$ 690 aparecer com
-         * 99% de margem. Se o custo dele era confirmado, a pergunta já foi
-         * feita acima; aqui o padrão é recalcular.
-         */
-        const prod = materialsCatalog.find((mm) => mm.id === mat.material)
-        const custoNovo = custoPorMarcacao(preco)
-        const dados: any = { price: preco, cost_estimated: true }
-        if (custoNovo > 0) dados.cost = custoNovo
-
-        await updateMaterial(mat.material, dados)
-        setMaterialsCatalog((prev) =>
-          prev.map((mm) => (mm.id === mat.material ? ({ ...mm, ...dados } as any) : mm)),
-        )
-        // marca o produto do catálogo para não ser sobrescrito pela
-        // sincronização automática de preço ao reabrir a OS
-        const novos = orderMaterials.map((m) =>
-          m.material === mat.material ? { ...m, unit_price: preco } : m,
-        )
-        setOrderMaterials(novos)
-        toast.success(
-          custoNovo > 0 && prod
-            ? `Preço e custo atualizados no cadastro (custo R$ ${custoNovo.toFixed(2)}).`
-            : 'Valor atualizado na OS e no cadastro do produto.',
-        )
-      } else {
-        toast.success('Valor atualizado só nesta OS.')
-      }
-
-      if (id) {
-        const atualizadas = await getOrderMaterials(id)
-        setOrderMaterials(atualizadas)
-      }
+      // valor da linha salvo; se divergir do cadastro, o AVISO INLINE aparece
+      // (não bloqueia) — atualizar o cadastro ou manter é decisão do usuário
+      // nos botões do aviso, nunca automático
+      const atualizadas = await getOrderMaterials(id!)
+      setOrderMaterials(atualizadas)
+      toast.success('Valor atualizado na OS.')
     } catch (err) {
       setOrderMaterials((prev) =>
         prev.map((m) => (m.id === mat.id ? { ...m, unit_price: anterior } : m)),
@@ -1766,6 +1726,23 @@ ${
   const isFinalizada = order.status === 'FINALIZADA'
   const canEdit = !isConsultant // Administrador e Técnico podem editar, inclusive OS finalizada (registrado no histórico)
 
+  /**
+   * AVISO DE DIVERGÊNCIA DE PREÇO (v0.0.221): digita um valor diferente do
+   * cadastrado → aviso inline junto ao item, não bloqueante, com as duas
+   * opções (Atualizar cadastro / Manter). O aviso de divergência aparece para
+   * TODO MUNDO; o botão "Atualizar" só para admin (update em materials é
+   * admin-only na API rule).
+   */
+  const {
+    diverge: divergeDoCadastro,
+    precoCatalogo: precoCatalogoDe,
+    manter: manterPrecoCatalogo,
+    atualizarPrecoProduto: atualizarPrecoProdutoHook,
+    atualizandoId: atualizandoPrecoId,
+  } = usePrecoCatalogo(materialsCatalog, setMaterialsCatalog)
+  const atualizarPrecoNoCadastro = (materialId: string, preco: number) =>
+    atualizarPrecoProdutoHook(materialId, preco)
+
   return (
     <div className="space-y-6">
       {/* Top Header */}
@@ -2605,6 +2582,23 @@ ${
                         </div>
                       </div>
                     )}
+                    <AvisoDivergenciaPreco
+                      visivel={
+                        canEdit &&
+                        isAdmin &&
+                        !!mat.material &&
+                        divergeDoCadastro(mat.material, mat.unit_price || 0)
+                      }
+                      precoCatalogo={precoCatalogoDe(mat.material)}
+                      precoDigitado={mat.unit_price || 0}
+                      podeAtualizar={isAdmin}
+                      ocupado={mat.material === atualizandoPrecoId}
+                      onAtualizar={() =>
+                        atualizarPrecoNoCadastro(mat.material!, mat.unit_price || 0)
+                      }
+                      onManter={() => manterPrecoCatalogo(mat.material!, mat.unit_price || 0)}
+                      compacto
+                    />
                   </div>
                 ))}
 
@@ -2699,19 +2693,38 @@ ${
                           <>
                             <td className="p-2.5 text-right font-mono">
                               {canEdit ? (
-                                <Input
-                                  type="text"
-                                  inputMode="decimal"
-                                  defaultValue={
-                                    mat.unit_price
-                                      ? mat.unit_price.toFixed(2).replace('.', ',')
-                                      : ''
-                                  }
-                                  onBlur={(e) => handleAlterarPrecoMaterial(mat, e.target.value)}
-                                  placeholder="0,00"
-                                  className="h-7 w-20 text-xs text-right font-mono ml-auto"
-                                  title="Valor unitário — pode alterar aqui (pergunta se atualiza o cadastro)"
-                                />
+                                <div className="flex flex-col items-end gap-1">
+                                  <Input
+                                    type="text"
+                                    inputMode="decimal"
+                                    defaultValue={
+                                      mat.unit_price
+                                        ? mat.unit_price.toFixed(2).replace('.', ',')
+                                        : ''
+                                    }
+                                    onBlur={(e) => handleAlterarPrecoMaterial(mat, e.target.value)}
+                                    placeholder="0,00"
+                                    className="h-7 w-20 text-xs text-right font-mono ml-auto"
+                                    title="Valor unitário — se divergir do cadastrado, o aviso abaixo oferece atualizar ou manter"
+                                  />
+                                  <AvisoDivergenciaPreco
+                                    visivel={
+                                      !!mat.material &&
+                                      divergeDoCadastro(mat.material, mat.unit_price || 0)
+                                    }
+                                    precoCatalogo={precoCatalogoDe(mat.material)}
+                                    precoDigitado={mat.unit_price || 0}
+                                    podeAtualizar={isAdmin}
+                                    ocupado={mat.material === atualizandoPrecoId}
+                                    onAtualizar={() =>
+                                      atualizarPrecoNoCadastro(mat.material!, mat.unit_price || 0)
+                                    }
+                                    onManter={() =>
+                                      manterPrecoCatalogo(mat.material!, mat.unit_price || 0)
+                                    }
+                                    compacto
+                                  />
+                                </div>
                               ) : mat.unit_price ? (
                                 `R$ ${mat.unit_price.toFixed(2)}`
                               ) : (
@@ -2742,7 +2755,7 @@ ${
                     {orderMaterials.length === 0 && (
                       <tr>
                         <td
-                          colSpan={(canEdit ? 1 : 0) + (isAdmin ? 5 : 4)}
+                          colSpan={(canEdit ? 1 : 0) + (isAdmin ? 6 : 4)}
                           className="p-6 text-center text-muted-foreground"
                         >
                           Nenhum material adicionado a esta OS ainda.

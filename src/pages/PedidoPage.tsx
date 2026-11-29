@@ -89,6 +89,8 @@ import { baixarFotosZip, compartilharFotosZip, type FotoParaZip } from '@/lib/fo
 import { avisarSincronizacao } from '@/lib/onedriveSync'
 import { toast } from 'sonner'
 import pb from '@/lib/pocketbase/client'
+import { usePrecoCatalogo } from '@/hooks/usePrecoCatalogo'
+import { AvisoDivergenciaPreco } from '@/components/AvisoDivergenciaPreco'
 import { DocumentoDialog, montarDocDoPedido, type DocDe } from '@/components/DocumentoNotaDialog'
 import {
   urlDoLinkCliente,
@@ -196,6 +198,21 @@ export default function PedidoPage() {
   const linkComValores = salvoId
     ? urlDoLinkCliente('pedido', salvoId, tokenDoLinkCliente(quoteAtual), true)
     : ''
+
+  /**
+   * AVISO DE DIVERGÊNCIA DE PREÇO (v0.0.221): digita um valor diferente do
+   * cadastrado → aviso inline junto ao item, não bloqueante, com as duas
+   * opções (Atualizar cadastro / Manter). O aviso de divergência aparece para
+   * TODO MUNDO; o botão "Atualizar" só para admin (update em materials é
+   * admin-only na API rule).
+   */
+  const {
+    diverge: avisoDiverge,
+    precoCatalogo: precoCatalogoDe,
+    manter: manterPrecoCatalogo,
+    atualizarPrecoProduto,
+    atualizandoId: atualizandoPrecoId,
+  } = usePrecoCatalogo(materiais, setMateriais)
 
   /** Monta o dossiê do contador a partir do pedido gravado (igual ao da OS). */
   const abrirDocContador = async () => {
@@ -1420,6 +1437,24 @@ export default function PedidoPage() {
                         </span>
                       )}
                     </div>
+                    {podeVerValores && (
+                      <AvisoDivergenciaPreco
+                        visivel={
+                          !!it.material && avisoDiverge(it.material, Number(it.unit_price) || 0)
+                        }
+                        precoCatalogo={precoCatalogoDe(it.material)}
+                        precoDigitado={Number(it.unit_price) || 0}
+                        podeAtualizar={isAdmin}
+                        ocupado={it.material === atualizandoPrecoId}
+                        onAtualizar={() =>
+                          atualizarPrecoProduto(it.material!, Number(it.unit_price) || 0)
+                        }
+                        onManter={() =>
+                          manterPrecoCatalogo(it.material!, Number(it.unit_price) || 0)
+                        }
+                        compacto
+                      />
+                    )}
                   </div>
                   <button
                     type="button"
