@@ -70,6 +70,16 @@ import {
   abrirWhatsapp,
   tokenDoLinkCliente,
 } from '@/lib/linkCliente'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { BadgeDollarSign } from 'lucide-react'
 import {
   Save,
@@ -1692,18 +1702,29 @@ ${
     }
   }
 
-  const handleDeletePhoto = async (photoId: string) => {
-    if (!confirm('Deseja excluir esta foto?')) return
+  /** foto que o admin escolheu apagar — o AlertDialog de confirmação usa */
+  const [fotoParaApagar, setFotoParaApagar] = useState<string | null>(null)
+  const [apagandoFoto, setApagandoFoto] = useState(false)
+
+  const handleDeletePhoto = async () => {
+    if (!fotoParaApagar || !id) return
+    setApagandoFoto(true)
     try {
-      await deleteOrderPhoto(photoId)
-      toast.success('Foto removida.')
-      if (id) {
-        const updated = await getOrderPhotos(id)
-        setOrderPhotos(updated)
+      await deleteOrderPhoto(fotoParaApagar)
+      toast.success('Foto apagada da OS.')
+      setFotoParaApagar(null)
+      const updated = await getOrderPhotos(id)
+      setOrderPhotos(updated)
+      try {
         avisarSincronizacao(id, order.order_number, 'foto removida')
+      } catch {
+        /* sincronização nunca derruba a operação */
       }
     } catch (err) {
-      toast.error('Erro ao remover foto.')
+      toast.error('Não foi possível apagar a foto.', { duration: 6000 })
+      console.error('Erro ao apagar foto da OS:', err)
+    } finally {
+      setApagandoFoto(false)
     }
   }
 
@@ -2975,14 +2996,15 @@ ${
                           Salvar
                         </Button>
                       </div>
-                      {canEdit && (
+                      {isAdmin && (
                         <button
                           type="button"
-                          onClick={() => handleDeletePhoto(photo.id)}
-                          className="absolute top-1.5 right-1.5 bg-black/60 hover:bg-destructive text-white rounded-full p-1 opacity-80 hover:opacity-100 transition"
-                          title="Excluir foto"
+                          onClick={() => setFotoParaApagar(photo.id)}
+                          className="absolute top-1.5 right-1.5 bg-black/60 hover:bg-destructive text-white rounded-full p-1.5 opacity-80 hover:opacity-100 transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+                          aria-label={`Apagar foto ${idx + 1}`}
+                          title="Apagar esta foto"
                         >
-                          <X className="w-3 h-3" />
+                          <Trash2 className="w-3 h-3" />
                         </button>
                       )}
                     </div>
@@ -3168,6 +3190,46 @@ ${
           setOrder((prev) => ({ ...prev, client: c.id }))
         }}
       />
+
+      {/* Confirmação de exclusão da foto da OS (só chega aqui pelo admin) */}
+      <AlertDialog
+        open={!!fotoParaApagar}
+        onOpenChange={(aberto) => {
+          if (!aberto && !apagandoFoto) setFotoParaApagar(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Apagar esta foto?</AlertDialogTitle>
+            <AlertDialogDescription>
+              A foto sai da OS e do PDF dela. Itens, valores, materiais e histórico não são tocados.
+              Esta ação não pode ser desfeita.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={apagandoFoto}>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                // o action fecha o diálogo por padrão: mantemos aberto até terminar
+                e.preventDefault()
+                void handleDeletePhoto()
+              }}
+              disabled={apagandoFoto}
+              className="bg-destructive text-white hover:bg-destructive/90"
+            >
+              {apagandoFoto ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Apagando...
+                </>
+              ) : (
+                <>
+                  <Trash2 className="w-3.5 h-3.5" /> Apagar foto
+                </>
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

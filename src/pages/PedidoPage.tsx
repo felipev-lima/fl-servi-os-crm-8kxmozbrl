@@ -74,6 +74,16 @@ import {
   Link2,
   FileBadge,
 } from 'lucide-react'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { migrarPedidoParaOS, importarFotosOSParaPedido } from '@/services/migracao'
 import { baixarFotosZip, compartilharFotosZip, type FotoParaZip } from '@/lib/fotosZip'
 import { avisarSincronizacao } from '@/lib/onedriveSync'
@@ -167,6 +177,9 @@ export default function PedidoPage() {
   const [statusAtual, setStatusAtual] = useState<string>('PEDIDO')
   /** nomes dos arquivos já gravados no servidor (pedido reaberto) */
   const [fotosSalvas, setFotosSalvas] = useState<string[]>([])
+  /** foto que o admin escolheu apagar — o AlertDialog de confirmação usa */
+  const [fotoParaApagar, setFotoParaApagar] = useState<string | null>(null)
+  const [apagandoFoto, setApagandoFoto] = useState(false)
   const [importandoFotos, setImportandoFotos] = useState(false)
   const [baixandoZip, setBaixandoZip] = useState(false)
   const [compartilhandoZip, setCompartilhandoZip] = useState(false)
@@ -252,6 +265,50 @@ export default function PedidoPage() {
       toast.error('Não foi possível copiar o link.', { duration: 6000 })
     } finally {
       setCopiandoLink(false)
+    }
+  }
+
+  /**
+   * APAGAR UMA FOTO JÁ SALVA (pedido do Felipe, 28/11/2026): anexou as fotos
+   * erradas e precisava corrigir. A exclusão é SÓ DA FOTO (admin): nada de
+   * itens, valores, assinaturas ou lançamentos é tocado.
+   *
+   * Como funciona: pega a lista ATUAL do servidor (`photos` em quotes) e
+   * re-envia a MESMA lista sem a foto escolhida. Re-salvar sem o "+" aqui é
+   * seguro porque a lista enviada é completa — é exatamente ela que deve ficar.
+   * O mecanismo de append ('photos+') das outras telas não é afetado: quem
+   * ANEXA foto nova continua mandando 'photos+'; quem REMOVE manda a lista
+   * final inteira.
+   */
+  const apagarFotoSalva = async () => {
+    if (!fotoParaApagar || !salvoId) return
+    setApagandoFoto(true)
+    try {
+      // relê do servidor: nunca decide sobre uma lista possivelmente velha
+      const atual = await pb.collection('quotes').getOne(salvoId)
+      const noServidor: string[] = (atual?.photos || []) as string[]
+      const novaLista = noServidor.filter((n) => n !== fotoParaApagar)
+      // nada mudou no meio tempo (foto já não existe): só refresca a tela
+      if (novaLista.length === noServidor.length) {
+        setFotosSalvas(noServidor)
+        setFotoParaApagar(null)
+        return
+      }
+      const fd = new FormData()
+      fd.append('photos', novaLista.join(','))
+      await updateQuote(salvoId, fd as any)
+      setFotosSalvas(novaLista)
+      if (quoteAtual) {
+        setQuoteAtual({ ...(quoteAtual as any), photos: novaLista } as any)
+      }
+      setFotoParaApagar(null)
+      toast.success('Foto apagada do pedido.')
+    } catch (e: any) {
+      const dados = e?.response?.data
+      toast.error(dados?.message || 'Não foi possível apagar a foto.', { duration: 8000 })
+      console.error('Erro ao apagar foto do pedido:', e?.response || e)
+    } finally {
+      setApagandoFoto(false)
     }
   }
 
@@ -1605,19 +1662,33 @@ export default function PedidoPage() {
                 </p>
                 <div className="grid grid-cols-3 gap-1.5">
                   {fotosSalvas.map((nome, i) => (
-                    <a
-                      key={nome}
-                      href={getFileUrl('quotes', salvoId, nome)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="block overflow-hidden rounded-md border"
-                    >
-                      <img
-                        src={getFileUrl('quotes', salvoId, nome)}
-                        alt={`Foto ${i + 1}`}
-                        className="h-20 w-full object-cover"
-                      />
-                    </a>
+                    <div key={nome} className="relative overflow-hidden rounded-md border">
+                      <a
+                        href={getFileUrl('quotes', salvoId, nome)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="block"
+                      >
+                        <img
+                          src={getFileUrl('quotes', salvoId, nome)}
+                          alt={`Foto ${i + 1}`}
+                          className="h-20 w-full object-cover"
+                        />
+                      </a>
+                      {/* lixeira só admin — o botão aberto por ela é o
+                          AlertDialog de confirmação lá embaixo */}
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => setFotoParaApagar(nome)}
+                          className="absolute right-0.5 top-0.5 rounded-full bg-black/70 p-1 text-white hover:bg-destructive focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+                          aria-label={`Apagar foto ${i + 1}`}
+                          title="Apagar esta foto"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
                   ))}
                 </div>
               </div>
@@ -1939,6 +2010,46 @@ export default function PedidoPage() {
 
       {/* Dados para a nota fiscal — mesmo diálogo da OS, montado do pedido */}
       <DocumentoDialog doc={docNF} onClose={() => setDocNF(null)} />
+
+      {/* Confirmação de exclusão da foto salva (só chega aqui pelo admin) */}
+      <AlertDialog
+        open={!!fotoParaApagar}
+        onOpenChange={(aberto) => {
+          if (!aberto && !apagandoFoto) setFotoParaApagar(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Apagar esta foto?</AlertDialogTitle>
+            <AlertDialogDescription>
+              A foto sai do pedido e do PDF dele. Itens, valores, descrição e assinaturas não são
+              tocados. Esta ação não pode ser desfeita.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={apagandoFoto}>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                // o action fecha o diálogo por padrão: mantemos aberto até terminar
+                e.preventDefault()
+                void apagarFotoSalva()
+              }}
+              disabled={apagandoFoto}
+              className="bg-destructive text-white hover:bg-destructive/90"
+            >
+              {apagandoFoto ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Apagando...
+                </>
+              ) : (
+                <>
+                  <Trash2 className="h-3.5 w-3.5" /> Apagar foto
+                </>
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
