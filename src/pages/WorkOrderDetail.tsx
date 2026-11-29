@@ -1700,6 +1700,27 @@ ${
     }
   }
 
+  /**
+   * AVISO DE DIVERGÊNCIA DE PREÇO (v0.0.221): digita um valor diferente do
+   * cadastrado → aviso inline junto ao item, não bloqueante, com as duas
+   * opções (Atualizar cadastro / Manter). O aviso de divergência aparece para
+   * TODO MUNDO; o botão "Atualizar" só para admin (update em materials é
+   * admin-only na API rule).
+   *
+   * REGRA DE HOOKS: chamado AQUI, no topo do componente, antes de qualquer
+   * return antecipado (loading / PDF) — hook nunca pode ficar depois de um
+   * return condicional.
+   */
+  const {
+    diverge: divergeDoCadastro,
+    precoCatalogo: precoCatalogoDe,
+    manter: manterPrecoCatalogo,
+    atualizarPrecoProduto: atualizarPrecoProdutoHook,
+    atualizandoId: atualizandoPrecoId,
+  } = usePrecoCatalogo(materialsCatalog, setMaterialsCatalog)
+  const atualizarPrecoNoCadastro = (materialId: string, preco: number) =>
+    atualizarPrecoProdutoHook(materialId, preco)
+
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[50vh] gap-3">
@@ -1725,23 +1746,6 @@ ${
 
   const isFinalizada = order.status === 'FINALIZADA'
   const canEdit = !isConsultant // Administrador e Técnico podem editar, inclusive OS finalizada (registrado no histórico)
-
-  /**
-   * AVISO DE DIVERGÊNCIA DE PREÇO (v0.0.221): digita um valor diferente do
-   * cadastrado → aviso inline junto ao item, não bloqueante, com as duas
-   * opções (Atualizar cadastro / Manter). O aviso de divergência aparece para
-   * TODO MUNDO; o botão "Atualizar" só para admin (update em materials é
-   * admin-only na API rule).
-   */
-  const {
-    diverge: divergeDoCadastro,
-    precoCatalogo: precoCatalogoDe,
-    manter: manterPrecoCatalogo,
-    atualizarPrecoProduto: atualizarPrecoProdutoHook,
-    atualizandoId: atualizandoPrecoId,
-  } = usePrecoCatalogo(materialsCatalog, setMaterialsCatalog)
-  const atualizarPrecoNoCadastro = (materialId: string, preco: number) =>
-    atualizarPrecoProdutoHook(materialId, preco)
 
   return (
     <div className="space-y-6">

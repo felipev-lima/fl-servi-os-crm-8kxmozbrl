@@ -22,6 +22,11 @@ import { Button } from '@/components/ui/button'
 import { brl } from '@/types/crm'
 
 interface AvisoDivergenciaPrecoProps {
+  /**
+   * controle fino do chamador (ex.: só quando o produto escolhido tem preço
+   * divergente E ainda não foi mantido nesta sessão) — false esconde o aviso
+   */
+  visivel?: boolean
   /** preço hoje no cadastro do material (0 = produto ainda sem preço) */
   precoCatalogo: number
   /** valor que o usuário digitou no lançamento */
@@ -32,6 +37,13 @@ interface AvisoDivergenciaPrecoProps {
   onManter: () => void
   /** enquanto grava no cadastro: desliga os botões para evitar duplo clique */
   atualizando?: boolean
+  /**
+   * mesmo sinal de "atualizando" vindo de outro nome (algumas telas passam o
+   * id do material em gravação) — desliga os botões do mesmo jeito
+   */
+  ocupado?: boolean
+  /** versão enxuta, usada dentro da lista de itens já lançados */
+  compacto?: boolean
 }
 
 const IGUALDADE = 0.004 // tolerância de centavo (0,004 já é arredondamento)
@@ -44,14 +56,18 @@ export function divergeDoCatalogo(precoDigitado: number, precoCatalogo: number):
 }
 
 export function AvisoDivergenciaPreco({
+  visivel = true,
   precoCatalogo,
   precoDigitado,
   podeAtualizar,
   onAtualizar,
   onManter,
   atualizando,
+  ocupado,
+  compacto,
 }: AvisoDivergenciaPrecoProps) {
-  if (!divergeDoCatalogo(precoDigitado, precoCatalogo)) return null
+  const ocupadoAgora = !!atualizando || !!ocupado
+  if (!visivel || !divergeDoCatalogo(precoDigitado, precoCatalogo)) return null
 
   return (
     <div
@@ -77,7 +93,7 @@ export function AvisoDivergenciaPreco({
           type="button"
           size="sm"
           variant="outline"
-          disabled={atualizando}
+          disabled={ocupadoAgora}
           onClick={onAtualizar}
           className="h-5 border-amber-400 px-1.5 text-[9px] font-semibold text-amber-900 hover:bg-amber-100"
         >
@@ -88,7 +104,7 @@ export function AvisoDivergenciaPreco({
         type="button"
         size="sm"
         variant="ghost"
-        disabled={atualizando}
+        disabled={ocupadoAgora}
         onClick={onManter}
         className="h-5 px-1.5 text-[9px] text-amber-900 hover:bg-amber-100"
       >
