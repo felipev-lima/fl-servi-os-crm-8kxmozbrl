@@ -1720,9 +1720,21 @@ ${
       } catch {
         /* sincronização nunca derruba a operação */
       }
-    } catch (err) {
-      toast.error('Não foi possível apagar a foto.', { duration: 6000 })
-      console.error('Erro ao apagar foto da OS:', err)
+    } catch (err: any) {
+      // mensagem real do servidor (campo/regra), não um "deu erro" genérico
+      const dados = err?.response?.data
+      const detalhes = dados?.data
+        ? Object.entries(dados.data)
+            .map(([campo, info]: any) => `${campo}: ${info?.message || 'inválido'}`)
+            .join(' · ')
+        : ''
+      toast.error(
+        dados?.message
+          ? `Não foi possível apagar a foto. ${dados.message}${detalhes ? ` (${detalhes})` : ''}`
+          : 'Não foi possível apagar a foto.',
+        { duration: 8000 },
+      )
+      console.error('Erro ao apagar foto da OS:', err?.response || err)
     } finally {
       setApagandoFoto(false)
     }

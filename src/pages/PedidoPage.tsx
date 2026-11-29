@@ -294,8 +294,19 @@ export default function PedidoPage() {
         setFotoParaApagar(null)
         return
       }
+
+      /**
+       * CORREÇÃO DO BUG (29/11/2026 — v0.0.219): antes enviávamos
+       * `photos = "nome1,nome2,..."` no PATCH. O PocketBase NÃO aceita lista
+       * de NOMES como valor de campo de arquivo — só File/Blob ou os
+       * modificadores. O servidor rejeitava com 400 "Failed to update record"
+       * e a foto nunca saía. A forma correta de REMOVER um arquivo salvo é o
+       * modificador `photos-` com o NOME do arquivo — as outras fotos ficam.
+       * (Regra do projeto preservada: nada herdado é apagado; a exclusão aqui
+       * é exatamente a foto que o admin escolheu, uma por vez.)
+       */
       const fd = new FormData()
-      fd.append('photos', novaLista.join(','))
+      fd.append('photos-', fotoParaApagar)
       await updateQuote(salvoId, fd as any)
       setFotosSalvas(novaLista)
       if (quoteAtual) {
