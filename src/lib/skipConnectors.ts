@@ -112,18 +112,43 @@ export const disconnect = async (toolkit: string): Promise<void> => {
 }
 
 /**
+ * CONTA DO APLICATIVO — decisão do Felipe, 06/12/2026.
+ *
+ * POR QUE ISSO EXISTE: por padrão o conector usa a conta do USUÁRIO LOGADO. No
+ * CRM isso quebrava para todo mundo menos o Felipe: Luciana e Yasmin recebiam
+ * "No connected account found for user ID ... for toolkit googlesheets", porque
+ * não têm conta Google vinculada. O financeiro é UM só — a planilha é do dono,
+ * não de cada pessoa — então cada usuário ter sua conta não faria sentido.
+ *
+ * A API aceita dizer QUAL conta usar. Mandando a conta do aplicativo, todos os
+ * usuários do CRM agem com a conta do Felipe. Verificado antes de aplicar: a
+ * leitura da planilha com esta conta respondeu com sucesso.
+ *
+ * ESCOPO RESTRITO DE PROPÓSITO: só o CRM (80465) usa isso, e só porque o
+ * financeiro é centralizado. Não copiar para um app onde cada usuário deva ter
+ * a própria conta — ali o padrão (por usuário) é o certo.
+ */
+const CONTA_DO_APLICATIVO = 'skip:app:80465'
+
+/**
  * Runs a connector tool as the signed-in user, e.g.
  * execute('GOOGLESHEETS_BATCH_GET', { spreadsheet_id, ranges: ['A1:C10'] }).
  * successful: false is the provider's answer; a thrown error means the outcome is
  * unknown (it may have run), so don't blindly retry a write.
+ *
+ * Segue mandando a conta do aplicativo; passe `{ comoUsuario: true }` na terceira
+ * posição quando a operação tiver de ser com a conta de quem está logado.
  */
 export const execute = async (
   tool: string,
   args: Record<string, unknown> = {},
+  opcoes: { comoUsuario?: boolean } = {},
 ): Promise<ConnectorResult> => {
+  const corpo: Record<string, unknown> = { tool, args }
+  if (!opcoes.comoUsuario) corpo.user_id = CONTA_DO_APLICATIVO
   const res: unknown = await pb.send('/api/skip/connectors/execute', {
     method: 'POST',
-    body: { tool, args },
+    body: corpo,
   })
   if (!isRecord(res) || typeof res.successful !== 'boolean') return unexpected('execute result')
   const rawError = res.error ?? null
