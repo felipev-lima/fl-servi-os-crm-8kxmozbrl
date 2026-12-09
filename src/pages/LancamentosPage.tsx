@@ -296,7 +296,7 @@ export default function LancamentosPage() {
           */}
           {isAdmin && (
             <Button
-              onClick={() => setSheetsAberto(true)}
+              onClick={abrirSheets}
               variant="outline"
               className="h-9 gap-1.5 border-emerald-300 text-[11px] font-bold text-emerald-800 hover:bg-emerald-50"
               title="Enviar os lançamentos para a planilha do Google"
