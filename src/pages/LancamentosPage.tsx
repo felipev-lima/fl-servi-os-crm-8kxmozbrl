@@ -44,7 +44,17 @@ import {
   Clock3,
   ChevronLeft,
   ChevronRight,
+  FileSpreadsheet,
+  X,
+  ExternalLink,
 } from 'lucide-react'
+import {
+  listarPlanilhas,
+  enviarLancamentosParaSheets,
+  planilhaSalva,
+  salvarPlanilha,
+  type PlanilhaDrive,
+} from '@/lib/sheetsLancamentos'
 import { toast } from 'sonner'
 import { useViewMode, ViewModeSelector } from '@/components/ViewModeSelector'
 import { ClienteRapidoDialog } from '@/components/ClienteRapidoDialog'
@@ -77,6 +87,22 @@ export default function LancamentosPage() {
   const [data, setData] = useState(() => new Date().toISOString().slice(0, 10))
   const [osRef, setOsRef] = useState('')
   const [salvando, setSalvando] = useState(false)
+
+  /**
+   * ENVIO PARA O GOOGLE SHEETS (26/11/2026).
+   * `escopo`: 'filtro' manda o que está na tela; 'todos' manda a base inteira.
+   */
+  const [sheetsAberto, setSheetsAberto] = useState(false)
+  const [planilhas, setPlanilhas] = useState<PlanilhaDrive[]>([])
+  const [planilhaId, setPlanilhaId] = useState(() => planilhaSalva())
+  const [carregandoPlanilhas, setCarregandoPlanilhas] = useState(false)
+  const [enviandoSheets, setEnviandoSheets] = useState(false)
+  const [escopo, setEscopo] = useState<'filtro' | 'todos'>('filtro')
+  const [resultadoSheets, setResultadoSheets] = useState<{
+    gravadas: number
+    url: string
+    aPartirDe: number
+  } | null>(null)
 
   const carregar = async (pag = pagina, t = filtroTipo) => {
     setCarregando(true)
@@ -205,6 +231,54 @@ export default function LancamentosPage() {
   const somaPagina = filtrados.reduce((s, t) => s + totalDaLinha(t), 0)
   const paginas = Math.max(1, Math.ceil(total / POR_PAGINA))
 
+  /**
+   * ABRE O ENVIO PARA O SHEETS (26/11/2026).
+   * Lista as planilhas do Drive na primeira vez; depois usa a que já foi
+   * escolhida, sem perguntar de novo.
+   */
+  const abrirSheets = async () => {
+    setResultadoSheets(null)
+    setSheetsAberto(true)
+    if (planilhas.length > 0) return
+    setCarregandoPlanilhas(true)
+    try {
+      const lista = await listarPlanilhas()
+      setPlanilhas(lista)
+      // se só existe uma planilha, já vem escolhida
+      if (!planilhaId && lista.length === 1) setPlanilhaId(lista[0].id)
+    } catch (e: any) {
+      toast.error(e?.message || 'Não foi possível listar suas planilhas.')
+    } finally {
+      setCarregandoPlanilhas(false)
+    }
+  }
+
+  const enviarParaSheets = async () => {
+    if (!planilhaId) return toast.error('Escolha a planilha de destino.')
+    setEnviandoSheets(true)
+    try {
+      // "tudo" ignora a página: pega a base inteira, para o financeiro fechar
+      let paraEnviar = itens
+      if (escopo === 'todos') {
+        const tudo = await getTransactions({ page: 1, perPage: 5000, kind: filtroTipo })
+        paraEnviar = tudo.items
+      }
+
+      const r = await enviarLancamentosParaSheets({
+        spreadsheetId: planilhaId,
+        lancamentos: paraEnviar,
+        clientes: resumos,
+      })
+      salvarPlanilha(planilhaId)
+      setResultadoSheets(r)
+      toast.success(`${r.gravadas} lançamento(s) gravados na planilha.`)
+    } catch (e: any) {
+      toast.error(e?.message || 'Não foi possível gravar na planilha.')
+    } finally {
+      setEnviandoSheets(false)
+    }
+  }
+
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
@@ -214,12 +288,29 @@ export default function LancamentosPage() {
             {total} registro(s) · capital, consumo, serviço e dinheiro
           </p>
         </div>
-        <Button
-          onClick={() => setAberto(true)}
-          className="h-9 gap-1.5 shrink-0 bg-[#0B3D91] font-semibold text-white hover:bg-[#0B3D91]/90"
-        >
-          <Plus className="w-4 h-4" /> Lançar
-        </Button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {/*
+            ENVIAR PARA O GOOGLE SHEETS (26/11/2026).
+            Antes só existia o Excel baixado à mão. Com o conector ativo, o
+            app grava os lançamentos direto na planilha dele no Google.
+          */}
+          {isAdmin && (
+            <Button
+              onClick={() => setSheetsAberto(true)}
+              variant="outline"
+              className="h-9 gap-1.5 border-emerald-300 text-[11px] font-bold text-emerald-800 hover:bg-emerald-50"
+              title="Enviar os lançamentos para a planilha do Google"
+            >
+              <FileSpreadsheet className="w-4 h-4" /> Planilha
+            </Button>
+          )}
+          <Button
+            onClick={() => setAberto(true)}
+            className="h-9 gap-1.5 bg-[#0B3D91] font-semibold text-white hover:bg-[#0B3D91]/90"
+          >
+            <Plus className="w-4 h-4" /> Lançar
+          </Button>
+        </div>
       </div>
 
       <div className="space-y-2">
@@ -666,6 +757,128 @@ export default function LancamentosPage() {
           setNovoCliente(false)
         }}
       />
+
+      {/* ---------- ENVIAR PARA O GOOGLE SHEETS (26/11/2026) ---------- */}
+      <Dialog open={sheetsAberto} onOpenChange={setSheetsAberto}>
+        <DialogContent className="w-[92vw] max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-1.5 text-sm font-black">
+              <FileSpreadsheet className="h-4 w-4 text-[#0F6A3A]" />
+              Enviar para o Google Sheets
+            </DialogTitle>
+          </DialogHeader>
+
+          {resultadoSheets ? (
+            /* ---- deu certo: mostra o resultado ---- */
+            <div className="space-y-2">
+              <div className="rounded-lg bg-emerald-50 p-3 text-center">
+                <CheckCircle2 className="mx-auto mb-1 h-6 w-6 text-emerald-700" />
+                <p className="text-sm font-black text-emerald-900">
+                  {resultadoSheets.gravadas} lançamento(s) gravados
+                </p>
+                <p className="text-[10px] text-emerald-800">
+                  A partir da linha {resultadoSheets.aPartirDe}
+                </p>
+              </div>
+              {resultadoSheets.url && (
+                <Button asChild variant="outline" className="h-9 w-full gap-1.5 text-xs font-bold">
+                  <a href={resultadoSheets.url} target="_blank" rel="noreferrer">
+                    <ExternalLink className="h-3.5 w-3.5" /> Abrir a planilha
+                  </a>
+                </Button>
+              )}
+            </div>
+          ) : (
+            /* ---- escolha da planilha e do que enviar ---- */
+            <div className="space-y-3">
+              <div>
+                <Label className="text-[10px] font-bold text-slate-600">Planilha de destino</Label>
+                {carregandoPlanilhas ? (
+                  <p className="flex items-center gap-1.5 py-2 text-[11px] text-muted-foreground">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> Procurando no seu Drive...
+                  </p>
+                ) : planilhas.length === 0 ? (
+                  <p className="rounded-md bg-amber-50 px-2 py-1.5 text-[10px] text-amber-800">
+                    Nenhuma planilha encontrada no seu Google Drive. Crie uma e volte aqui.
+                  </p>
+                ) : (
+                  <select
+                    value={planilhaId}
+                    onChange={(e) => setPlanilhaId(e.target.value)}
+                    className="h-9 w-full rounded-md border border-input bg-background px-2 text-xs"
+                  >
+                    <option value="">— escolha —</option>
+                    {planilhas.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.nome}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div>
+                <Label className="text-[10px] font-bold text-slate-600">O que enviar</Label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <Button
+                    type="button"
+                    variant={escopo === 'filtro' ? 'default' : 'outline'}
+                    onClick={() => setEscopo('filtro')}
+                    className={`h-8 text-[10px] font-bold ${
+                      escopo === 'filtro' ? 'bg-[#0F6A3A] text-white' : ''
+                    }`}
+                  >
+                    Esta página ({itens.length})
+                  </Button>
+                  <Button
+                    type="button"
+                    variant={escopo === 'todos' ? 'default' : 'outline'}
+                    onClick={() => setEscopo('todos')}
+                    className={`h-8 text-[10px] font-bold ${
+                      escopo === 'todos' ? 'bg-[#0F6A3A] text-white' : ''
+                    }`}
+                  >
+                    Todos ({total})
+                  </Button>
+                </div>
+              </div>
+
+              <p className="rounded-md bg-slate-50 px-2 py-1.5 text-[10px] leading-snug text-slate-600">
+                As linhas são acrescentadas no fim da primeira aba, sem apagar o que já está lá. O
+                cabeçalho vai só na primeira vez.
+              </p>
+            </div>
+          )}
+
+          <DialogFooter className="gap-1.5">
+            <Button
+              variant="outline"
+              onClick={() => setSheetsAberto(false)}
+              className="h-9 flex-1 text-xs"
+              disabled={enviandoSheets}
+            >
+              {resultadoSheets ? 'Fechar' : 'Cancelar'}
+            </Button>
+            {!resultadoSheets && (
+              <Button
+                onClick={enviarParaSheets}
+                disabled={enviandoSheets || !planilhaId}
+                className="h-9 flex-[2] gap-1.5 bg-[#0F6A3A] text-xs font-bold text-white hover:bg-[#0F6A3A]/90"
+              >
+                {enviandoSheets ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> Gravando...
+                  </>
+                ) : (
+                  <>
+                    <FileSpreadsheet className="h-3.5 w-3.5" /> Gravar na planilha
+                  </>
+                )}
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
