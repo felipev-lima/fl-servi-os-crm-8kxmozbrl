@@ -116,16 +116,6 @@ export const disconnect = async (toolkit: string): Promise<void> => {
  * execute('GOOGLESHEETS_BATCH_GET', { spreadsheet_id, ranges: ['A1:C10'] }).
  * successful: false is the provider's answer; a thrown error means the outcome is
  * unknown (it may have run), so don't blindly retry a write.
- *
- * TENTATIVA DESCARTADA EM 06/12/2026 — NÃO REPETIR: mandar `user_id` no corpo
- * para forçar a "conta do aplicativo" NÃO funciona. O parâmetro é aceito e
- * IGNORADO: testado com a sessão do Felipe (que tem conta), passando um user_id
- * inexistente e até vazio — as quatro variações responderam sucesso, sempre com
- * a conta do usuário logado.
- *
- * A conta única para todos os usuários depende da plataforma gravar a "conta do
- * sistema" no projeto. Só a engenharia da Adapta faz isso (protocolo 819873,
- * caso levado pelo Paulo em 30/11/2026).
  */
 export const execute = async (
   tool: string,
