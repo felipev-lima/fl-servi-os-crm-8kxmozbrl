@@ -179,6 +179,40 @@ export default function PedidoPage() {
   const [statusAtual, setStatusAtual] = useState<string>('PEDIDO')
   /** nomes dos arquivos já gravados no servidor (pedido reaberto) */
   const [fotosSalvas, setFotosSalvas] = useState<string[]>([])
+
+  /**
+   * LIMITE DE FOTOS POR PEDIDO (21/12/2026).
+   *
+   * O campo `photos` da coleção `quotes` aceitava 20. Quando o Felipe enviou
+   * 28 fotos de uma entrega, o servidor recusou o pedido inteiro e o app
+   * mostrou só "Something went wrong." — sem dizer que o problema era o
+   * número de fotos, nem que o pedido NÃO foi salvo. A migration 0083 subiu o
+   * limite para 40; aqui a tela avisa ANTES de tentar, para ninguém perder o
+   * trabalho de tirar as fotos.
+   */
+  const MAX_FOTOS_PEDIDO = 40
+
+  /** Soma as fotos novas às que já estão na tela, respeitando o limite. */
+  const adicionarFotos = (novas: File[]) => {
+    if (novas.length === 0) return
+    setFotos((prev) => {
+      const espaco = MAX_FOTOS_PEDIDO - prev.length
+      if (espaco <= 0) {
+        toast.error(
+          `Este pedido já tem ${prev.length} fotos, que é o máximo. Remova alguma para incluir outras.`,
+          { duration: 6000 },
+        )
+        return prev
+      }
+      if (novas.length > espaco) {
+        toast.error(
+          `Cabem mais ${espaco} foto(s) neste pedido (máximo ${MAX_FOTOS_PEDIDO}). As demais não entraram.`,
+          { duration: 7000 },
+        )
+      }
+      return [...prev, ...novas.slice(0, espaco)]
+    })
+  }
   /** foto que o admin escolheu apagar — o AlertDialog de confirmação usa */
   const [fotoParaApagar, setFotoParaApagar] = useState<string | null>(null)
   const [apagandoFoto, setApagandoFoto] = useState(false)
@@ -820,6 +854,19 @@ export default function PedidoPage() {
       // caso clássico: foto grande demais
       if (/413|too large|exceed/i.test(msg)) {
         msg = 'A foto é grande demais para o servidor. Tente uma foto menor.'
+      }
+      /*
+       * "Something went wrong." é a resposta do SDK quando o servidor recusa
+       * a gravação sem detalhar o campo. Já apareceu ao mandar mais fotos do
+       * que o campo aceita (28 de 20, em 21/12/2026). Dizer o que houve, e
+       * principalmente que o pedido NÃO foi salvo, evita o pior: ele fecha a
+       * tela achando que salvou e perde o lançamento.
+       */
+      if (/something went wrong/i.test(msg)) {
+        msg =
+          `O pedido NÃO foi salvo. ` +
+          `Causa mais comum: fotos demais (o limite é ${MAX_FOTOS_PEDIDO}). ` +
+          `Remova algumas fotos e salve de novo; se continuar, avise o administrador.`
       }
       toast.error(msg, { duration: 8000 })
       console.error('Erro ao salvar pedido:', e?.response || e)
@@ -1658,7 +1705,7 @@ export default function PedidoPage() {
               className="hidden"
               onChange={(e) => {
                 const fs = Array.from(e.target.files || [])
-                setFotos((prev) => [...prev, ...fs])
+                adicionarFotos(fs)
                 e.target.value = ''
               }}
             />
@@ -1670,7 +1717,7 @@ export default function PedidoPage() {
               className="hidden"
               onChange={(e) => {
                 const fs = Array.from(e.target.files || [])
-                setFotos((prev) => [...prev, ...fs])
+                adicionarFotos(fs)
                 e.target.value = ''
               }}
             />
