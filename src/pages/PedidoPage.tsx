@@ -190,7 +190,43 @@ export default function PedidoPage() {
    * limite para 40; aqui a tela avisa ANTES de tentar, para ninguém perder o
    * trabalho de tirar as fotos.
    */
-  const MAX_FOTOS_PEDIDO = 40
+  const MAX_FOTOS_PEDIDO = 100
+
+  /**
+   * Prepara e envia as fotos em LOTES.
+   *
+   * Por que em lotes: 100 fotos de celular, mesmo reduzidas para ~300 KB,
+   * somam 30 MB numa requisição só — o servidor corta e nada é salvo. Aqui cada
+   * lote leva até 12 fotos (~4 MB), com uma pausa curta entre eles.
+   *
+   * Devolve quantas fotos foram gravadas de fato. Quem chama avisa se alguma
+   * ficou de fora.
+   */
+  const enviarFotosEmLotes = async (id: string, lista: File[]): Promise<number> => {
+    const TAMANHO_LOTE = 12
+    let gravadas = 0
+    for (let inicio = 0; inicio < lista.length; inicio += TAMANHO_LOTE) {
+      const lote = lista.slice(inicio, inicio + TAMANHO_LOTE)
+      const fd = new FormData()
+      // `photos+` = acrescenta, sem apagar as que já estão no pedido
+      for (const f of lote) {
+        const preparada = await prepararFoto(f)
+        fd.append('photos+', preparada.arquivo, preparada.arquivo.name || 'foto.jpg')
+      }
+      try {
+        await updateQuote(id, fd as any)
+        gravadas += lote.length
+      } catch (e) {
+        console.error('Falha ao enviar um lote de fotos do pedido:', e)
+        // um lote com problema não derruba os seguintes
+      }
+      // respiro entre lotes, para o servidor não acumular
+      if (inicio + TAMANHO_LOTE < lista.length) {
+        await new Promise((r) => setTimeout(r, 400))
+      }
+    }
+    return gravadas
+  }
 
   /** Soma as fotos novas às que já estão na tela, respeitando o limite. */
   const adicionarFotos = (novas: File[]) => {
@@ -784,27 +820,43 @@ export default function PedidoPage() {
         const f = base64ParaArquivo(sigEntregador, 'assinatura-entregador.png')
         if (f) fd.append('signature_deliverer', f)
       }
-      /**
-       * BUG CORRIGIDO (20/11/2026): o envio mandava o OBJETO devolvido por
-       * `prepararFoto` em vez do arquivo dentro dele. O FormData recebia algo
-       * que não é Blob — o salvamento estourava com "Something went wrong" e
-       * nenhuma foto chegava ao servidor. Por isso o PDF saía sem imagem.
+      /*
+       * ⚠️ 100 FOTOS EXIGEM ENVIO EM LOTES (21/12/2026).
        *
-       * O certo é `preparada.arquivo`.
+       * Duas armadilhas antigas continuam valendo nas fotos:
+       *  • enviar o OBJETO de `prepararFoto` em vez de `.arquivo` estoura o
+       *    salvamento com "Something went wrong" (bug de 20/11);
+       *  • no PocketBase o campo só ACRESCENTA com o "+" (`photos+`); sem ele
+       *    cada salvamento SUBSTITUI a lista e apaga as fotos anteriores.
+       *
+       * Com o limite em 100, mandar todas numa requisição só monta um corpo
+       * de dezenas de MB — o servidor corta e o pedido inteiro falha com
+       * "Something went wrong", exatamente o erro que o Felipe viu com 28.
+       *
+       * Ordem: o registro é gravado PRIMEIRO, sem fotos (é o que garante o
+       * número e o pedido em si). Depois as fotos entram em lotes por
+       * `photos+` (append). Se um lote falhar, o que já subiu fica e o aviso
+       * diz quantas entraram — nada é perdido nem duplicado.
        */
-      /**
-       * FOTOS NO RE-SALVAMENTO (correção): no update o campo vai como `photos+`
-       * — o PocketBase só faz APPEND com o "+". Sem ele, cada re-salvamento
-       * SUBSTITUÍA o campo inteiro e apagava as fotos já gravadas do pedido
-       * (regra do projeto: nada é apagado). No create não existe append.
-       */
-      const campoFotos = salvoId ? 'photos+' : 'photos'
-      for (const f of fotos) {
-        const preparada = await prepararFoto(f)
-        fd.append(campoFotos, preparada.arquivo, preparada.arquivo.name || 'foto.jpg')
-      }
-
       const r = salvoId ? await updateQuote(salvoId, fd as any) : await createQuote(fd as any)
+      const idDoPedido = (r as any).id as string
+
+      if (fotos.length > 0) {
+        const enviadas = await enviarFotosEmLotes(idDoPedido, fotos)
+        // relê para pegar a lista real de fotos gravadas
+        const atualizado = await getQuote(idDoPedido).catch(() => null as any)
+        if (atualizado) {
+          setQuoteAtual(atualizado as any)
+          setFotosSalvas(((atualizado as any).photos || []) as string[])
+        }
+        if (enviadas < fotos.length) {
+          toast.error(
+            `O pedido foi salvo, mas ${fotos.length - enviadas} foto(s) não subiram. ` +
+              `As ${enviadas} que entraram estão no pedido. Tente as que faltaram de novo.`,
+            { duration: 9000 },
+          )
+        }
+      }
 
       setSalvoId((r as any).id)
       setQuoteAtual(r as any)
