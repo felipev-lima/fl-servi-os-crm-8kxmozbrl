@@ -6,37 +6,41 @@
 /// O app de OS (projeto 75641) ficou com os dados incompletos. Esta rota
 /// permite LER o banco bom para preencher o outro, sem pedir senha a ninguém.
 ///
-/// Somente leitura. Exige o segredo de serviço.
+/// Somente leitura. Exige login (token do usuário no header Authorization) e
+/// papel 'admin' ou 'tecnico'. O segredo compartilhado não é mais aceito.
 ///
 /// GET /backend/v1/clientes?lista=1
-/// header: X-Arquivador-Secret
-routerAdd('GET', '/backend/v1/clientes', (e) => {
-  const esperado = $secrets.get('ARQUIVADOR_SECRET') || ''
-  const enviado = String(e.request.header.get('X-Arquivador-Secret') || '')
-  if (esperado === '' || enviado !== esperado) {
-    throw new ForbiddenError('Acesso não autorizado.')
-  }
+routerAdd(
+  'GET',
+  '/backend/v1/clientes',
+  (e) => {
+    const papel = e.auth.get('role')
+    if (papel !== 'admin' && papel !== 'tecnico') {
+      throw new ForbiddenError('Acesso não autorizado.')
+    }
 
-  const itens = []
-  const registros = $app.findRecordsByFilter('clients', '', 'name', 0, 0)
-  for (const r of registros) {
-    itens.push({
-      id: r.id,
-      nome: r.getString('name'),
-      apelido: r.getString('nickname'),
-      documento: r.getString('document'),
-      endereco: r.getString('address'),
-      bairro: r.getString('neighborhood'),
-      cidade: r.getString('city'),
-      cep: r.getString('zip'),
-      telefone: r.getString('phone'),
-      email: r.getString('email'),
-      ie: r.getString('ie'),
-      im: r.getString('im'),
-      observacoes: r.getString('notes'),
-      pendente: r.getBool('pendente'),
-      atualizado_em: r.getString('updated'),
-    })
-  }
-  return e.json(200, { total: itens.length, clientes: itens })
-})
+    const itens = []
+    const registros = $app.findRecordsByFilter('clients', '', 'name', 0, 0)
+    for (const r of registros) {
+      itens.push({
+        id: r.id,
+        nome: r.getString('name'),
+        apelido: r.getString('nickname'),
+        documento: r.getString('document'),
+        endereco: r.getString('address'),
+        bairro: r.getString('neighborhood'),
+        cidade: r.getString('city'),
+        cep: r.getString('zip'),
+        telefone: r.getString('phone'),
+        email: r.getString('email'),
+        ie: r.getString('ie'),
+        im: r.getString('im'),
+        observacoes: r.getString('notes'),
+        pendente: r.getBool('pendente'),
+        atualizado_em: r.getString('updated'),
+      })
+    }
+    return e.json(200, { total: itens.length, clientes: itens })
+  },
+  $apis.requireAuth(),
+)

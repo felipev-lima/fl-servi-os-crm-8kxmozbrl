@@ -97,7 +97,7 @@ cronAdd('verificarConexoesGoogle', '0 9 * * *', () => {
       try {
         const achados = $app.findRecordsByFilter(
           '_externalAuths',
-          "collectionRef = '" + user.id + "' && provider = '" + tk + "'",
+          "recordRef = '" + user.id + "' && provider = '" + tk + "'",
           '',
           1,
           0,
